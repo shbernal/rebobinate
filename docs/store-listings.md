@@ -209,7 +209,7 @@ listing.
 
 ### Repairing A Live Listing
 
-`pnpm publish:amo --assets-only` applies whatever the icon and previews need to
+`mise run amo -- --assets-only` applies whatever the icon and previews need to
 the add-on that already exists, and with `--sync-previews` it does so however
 long the throttle makes it wait. It uploads no package and creates no version,
 which is what makes it usable between releases, and it is where a full replace

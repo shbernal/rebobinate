@@ -113,7 +113,7 @@ release reads that as a lock that does not account for what is published: a
 full replace, two calls per screenshot plus a delete each, nine for three,
 against the seven a release leaves of the hour. It overflows into the deferral,
 and that release ships without its listing images applied. So a screenshot
-change goes out ahead of the tag: run `pnpm publish:amo --assets-only` locally,
+change goes out ahead of the tag: run `mise run amo -- --assets-only` locally,
 commit the lock it writes, then tag, and the release finds nothing left to
 send.
 
@@ -126,17 +126,17 @@ A listed AMO version is queued for human review: the workflow succeeds on
 
 ## Local credentials
 
-`.env` (git-ignored, loaded by direnv through `.envrc`) holds the same names as
-`.env.example`. Those are the local names shared with the other extensions in
-this account (`CHROME_EXTENSION_ID`, `GCLOUD_PROJECT_ID`,
-`SERVICE_ACCOUNT_EMAIL`); GitHub uses the `CWS_`/`GCP_` names listed above, and
-only the Mozilla pair is spelled the same in both places. The
-Mozilla JWT pair and the GCP project and service account are account-scoped and
-carry over from the other extensions; `CHROME_EXTENSION_ID` is item-scoped.
+The repository holds no credentials. The two that local commands read live in
+the global fnox store, and `mise.toml` defines a task for each command that
+hands it only its own:
 
-Only `MOZILLA_ADDON_JWT_ISSUER` and `MOZILLA_ADDON_JWT_SECRET` are read by
-anything in this repository — `scripts/publish-amo.mjs`. The Chrome names are
-carried for symmetry with the other extensions; nothing here reads them.
+- `mise run amo -- <flags>` runs `pnpm publish:amo` with
+  `MOZILLA_ADDON_JWT_ISSUER` and `MOZILLA_ADDON_JWT_SECRET`. These are
+  account-scoped, the same pair as the GitHub secrets above.
+- `mise run mimic` runs `mimic run --target .` with `OPENROUTER_API_KEY`.
+
+The Chrome Web Store and GCP identifiers exist only as the GitHub variables
+listed above. Nothing local reads them.
 
 ## Before tagging
 
