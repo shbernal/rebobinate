@@ -19,7 +19,7 @@ addons.mozilla.org package; only manifest keys differ.
   - `pnpm inspect:chrome [url]`, a JSON snapshot of the running extension. Get
     the browser's answer before reasoning from the source about a runtime
     report.
-  - `mimic run --target .`, code-blind critique of the popup; see
+  - `mise run mimic`, code-blind critique of the popup; see
     `mimic.config.ts`.
 
 - Key documentation

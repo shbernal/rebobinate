@@ -102,7 +102,6 @@ export default {
 
   scenarios: 'mimic/scenarios/*.ts',
   artifacts: '.tmp/mimic',
-  env: '.env',
 
   judge: {
     provider: 'openrouter',
