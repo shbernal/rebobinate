@@ -41,7 +41,7 @@ const answerPopupState = (domain: string | null, speed = 1) => {
 const seedDomains = (
   entries: Record<
     string,
-    { speed?: number; updatedAt: number; never?: boolean }
+    { speed?: number; updatedAt: number; never?: boolean; off?: boolean }
   >,
 ) => {
   getChromeMock().storage.local.seed({
@@ -648,6 +648,47 @@ describe('popup speed tab receipt', () => {
   })
 })
 
+describe('popup per-site switch', () => {
+  beforeEach(() => {
+    seedSettings()
+  })
+
+  it('switches the extension off on the tab site', async () => {
+    const user = userEvent.setup()
+    answerPopupState('youtube.com', 1.5)
+    render(<App />)
+
+    await user.click(await screen.findByLabelText('On youtube.com'))
+
+    expect(getChromeMock().runtime.sendMessage).toHaveBeenCalledWith(
+      { type: 'rebobinate:set-domain-off', domain: 'youtube.com', off: true },
+      expect.any(Function),
+    )
+  })
+
+  it('stills the speed controls on a site it is off on', async () => {
+    answerPopupState('youtube.com')
+    seedDomains({ 'youtube.com': { updatedAt: 1, never: true, off: true } })
+    render(<App />)
+
+    expect(
+      await screen.findByText(/^Off on youtube\.com\./),
+    ).toBeInTheDocument()
+    expect(screen.getByLabelText('On youtube.com')).not.toBeChecked()
+    expect(screen.getByRole('button', { name: 'Faster' })).toBeDisabled()
+    expect(screen.queryByText(/kept for youtube\.com/)).toBeNull()
+  })
+
+  it('offers no switch on a page with no site', async () => {
+    answerPopupState(null)
+    render(<App />)
+
+    await screen.findByRole('button', { name: 'Faster' })
+
+    expect(screen.queryByLabelText(/^On /)).toBeNull()
+  })
+})
+
 describe('popup sites tab', () => {
   beforeEach(() => {
     seedSettings()
@@ -747,7 +788,7 @@ describe('popup sites tab', () => {
       .map(option => (option as HTMLOptionElement).value)
 
     expect(options).not.toContain('')
-    expect(options.slice(0, 2)).toEqual(['never', 'default'])
+    expect(options.slice(0, 3)).toEqual(['off', 'never', 'default'])
     expect(row.queryByRole('checkbox')).toBeNull()
   })
 
@@ -862,6 +903,45 @@ describe('popup sites tab', () => {
     await openSites()
 
     expect(screen.getByLabelText('Speed for vimeo.com')).toHaveValue('1.35')
+  })
+
+  it('switches a site off from its row', async () => {
+    answerPopupState('youtube.com')
+    seedDomains({ 'vimeo.com': { speed: 1.25, updatedAt: 1 } })
+    const user = await openSites()
+
+    await user.selectOptions(
+      screen.getByLabelText('Speed for vimeo.com'),
+      'off',
+    )
+
+    expect(getChromeMock().runtime.sendMessage).toHaveBeenCalledWith(
+      { type: 'rebobinate:set-domain-off', domain: 'vimeo.com', off: true },
+      expect.any(Function),
+    )
+  })
+
+  it('switches a site back on with the row button', async () => {
+    answerPopupState('youtube.com')
+    seedDomains({ 'vimeo.com': { updatedAt: 1, never: true, off: true } })
+    const user = await openSites()
+
+    expect(screen.getByLabelText('Speed for vimeo.com')).toHaveValue('off')
+
+    await user.click(
+      screen.getByRole('button', {
+        name: 'Switch Rebobinate back on for vimeo.com',
+      }),
+    )
+
+    expect(getChromeMock().runtime.sendMessage).toHaveBeenCalledWith(
+      {
+        type: 'rebobinate:set-domain-never',
+        domain: 'vimeo.com',
+        never: false,
+      },
+      expect.any(Function),
+    )
   })
 
   it('switches a site out of the memory', async () => {
@@ -1985,7 +2065,12 @@ describe('popup backup', () => {
         store: {
           schemaVersion: DOMAINS_SCHEMA_VERSION,
           entries: {
-            'restored.example': { speed: 2, updatedAt: 3, never: false },
+            'restored.example': {
+              speed: 2,
+              updatedAt: 3,
+              never: false,
+              off: false,
+            },
           },
         },
       },
@@ -2023,7 +2108,14 @@ describe('popup backup', () => {
         type: 'rebobinate:import-domains',
         store: {
           schemaVersion: DOMAINS_SCHEMA_VERSION,
-          entries: { 'vimeo.com': { speed: 1.75, updatedAt: 7, never: false } },
+          entries: {
+            'vimeo.com': {
+              speed: 1.75,
+              updatedAt: 7,
+              never: false,
+              off: false,
+            },
+          },
         },
       },
       expect.any(Function),

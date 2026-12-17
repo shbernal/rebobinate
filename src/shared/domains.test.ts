@@ -11,21 +11,23 @@ import {
   onDomainsChange,
   readDomains,
   rememberDomain,
+  isDomainOff,
   setDomainNever,
+  setDomainOff,
   writeDomains,
 } from './domains'
 
 const storeOf = (
   entries: Record<
     string,
-    { speed: number; updatedAt: number; never?: boolean }
+    { speed: number; updatedAt: number; never?: boolean; off?: boolean }
   >,
 ): DomainStore => ({
   schemaVersion: DOMAINS_SCHEMA_VERSION,
   entries: Object.fromEntries(
     Object.entries(entries).map(([domain, entry]) => [
       domain,
-      { never: false, ...entry },
+      { never: false, off: false, ...entry },
     ]),
   ),
 })
@@ -77,6 +79,7 @@ describe('rememberDomain', () => {
       speed: 1.25,
       updatedAt: 500,
       never: false,
+      off: false,
     })
   })
 
@@ -88,6 +91,7 @@ describe('rememberDomain', () => {
       speed: 2,
       updatedAt: 900,
       never: false,
+      off: false,
     })
     expect(Object.keys(second.entries)).toHaveLength(1)
   })
@@ -139,6 +143,7 @@ describe('sites switched out of the memory', () => {
       speed: 1,
       updatedAt: 700,
       never: true,
+      off: false,
     })
   })
 
@@ -181,7 +186,10 @@ describe('sites switched out of the memory', () => {
     )
 
     const store = normalizeDomains(
-      storeOf({ ...full, 'news.com': { speed: 1, updatedAt: 1, never: true } }),
+      storeOf({
+        ...full,
+        'news.com': { speed: 1, updatedAt: 1, never: true, off: false },
+      }),
     )
 
     // The oldest timestamp in the map by a long way, and still there: the two
@@ -195,7 +203,12 @@ describe('sites switched out of the memory', () => {
       entries: { 'news.com': { never: true, updatedAt: 5 } },
     })
 
-    expect(entries['news.com']).toEqual({ speed: 1, updatedAt: 5, never: true })
+    expect(entries['news.com']).toEqual({
+      speed: 1,
+      updatedAt: 5,
+      never: true,
+      off: false,
+    })
   })
 
   it('leaves an entry that is neither a speed nor a marker out', () => {
@@ -220,6 +233,7 @@ describe('storage helpers', () => {
       speed: 16,
       updatedAt: 0,
       never: false,
+      off: false,
     })
   })
 
@@ -253,5 +267,78 @@ describe('storage helpers', () => {
     getChromeMock().storage.local.set({ 'rebobinate:settings': { step: 0.1 } })
 
     expect(listener).not.toHaveBeenCalled()
+  })
+})
+
+describe('sites the extension is switched off on', () => {
+  it('writes an off entry as a never marker too', () => {
+    const store = setDomainOff(
+      storeOf({ 'news.com': { speed: 1.5, updatedAt: 1 } }),
+      'news.com',
+      true,
+      700,
+    )
+
+    expect(store.entries['news.com']).toEqual({
+      speed: 1,
+      updatedAt: 700,
+      never: true,
+      off: true,
+    })
+    expect(isDomainOff(store, 'news.com')).toBe(true)
+  })
+
+  it('removes the entry when switched back on', () => {
+    const store = setDomainOff(
+      setDomainOff(EMPTY_DOMAIN_STORE, 'news.com', true, 1),
+      'news.com',
+      false,
+      2,
+    )
+
+    expect(store.entries['news.com']).toBeUndefined()
+  })
+
+  it('is not re-remembered or forgotten by browsing', () => {
+    const off = setDomainOff(EMPTY_DOMAIN_STORE, 'news.com', true, 1)
+
+    expect(rememberDomain(off, 'news.com', 2, 5)).toBe(off)
+    expect(forgetDomain(off, 'news.com')).toBe(off)
+  })
+
+  it('becomes a plain marker when set to never', () => {
+    const off = setDomainOff(EMPTY_DOMAIN_STORE, 'news.com', true, 1)
+
+    expect(
+      setDomainNever(off, 'news.com', true, 2).entries['news.com'],
+    ).toEqual({ speed: 1, updatedAt: 2, never: true, off: false })
+  })
+
+  // An entry with `off` and without `never` is not something this version
+  // writes, but storage is untrusted input.
+  it('reads off as implying never', () => {
+    const { entries } = normalizeDomains({
+      entries: { 'news.com': { off: true, updatedAt: 5 } },
+    })
+
+    expect(entries['news.com']).toEqual({
+      speed: 1,
+      updatedAt: 5,
+      never: true,
+      off: true,
+    })
+  })
+
+  it('reads an entry from before the field as on', () => {
+    const { entries } = normalizeDomains({
+      schemaVersion: 2,
+      entries: { 'news.com': { speed: 2, updatedAt: 5, never: false } },
+    })
+
+    expect(entries['news.com'].off).toBe(false)
+  })
+
+  it('says a page with no domain is not off', () => {
+    expect(isDomainOff(EMPTY_DOMAIN_STORE, null)).toBe(false)
   })
 })

@@ -112,6 +112,17 @@ type SetDomainNeverMessage = {
 }
 
 /**
+ * Popup switches the extension off on a site, or back on. The frames on that
+ * site follow the stored map on their own; the service worker owns the write
+ * for the debounce, and its own bookkeeping for the site's open tabs.
+ */
+type SetDomainOffMessage = {
+  type: 'rebobinate:set-domain-off'
+  domain: string
+  off: boolean
+}
+
+/**
  * Popup restores a whole site list from a backup.
  *
  * It replaces the map rather than merging into it — a restore says "this is
@@ -157,6 +168,7 @@ export type RuntimeMessage =
   | ForgetDomainMessage
   | SetDomainSpeedMessage
   | SetDomainNeverMessage
+  | SetDomainOffMessage
   | ImportDomainsMessage
   | MediaPresenceMessage
   | TabMediaMessage
@@ -171,6 +183,12 @@ export type SpeedResponse = {
    * not one a speed can be remembered against. Only sent to the popup.
    */
   domain?: string | null
+  /**
+   * Whether the extension is switched off on that domain. Sent to frames with
+   * the start-up answer, alongside `domain` so a frame can follow the setting
+   * as it changes.
+   */
+  siteOff?: boolean
 }
 
 export const isRuntimeMessage = (value: unknown): value is RuntimeMessage => {

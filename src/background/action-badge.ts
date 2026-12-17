@@ -57,6 +57,23 @@ export const applyToolbarSpeed = (tabId: number, speed: number): void => {
   })
 }
 
+/**
+ * A tab on a site the extension is switched off on: no number, since nothing
+ * is holding one, and a tooltip that says why.
+ */
+export const applyToolbarOff = (tabId: number): void => {
+  chrome.action.setBadgeText({ tabId, text: '' }, () => {
+    void chrome.runtime.lastError
+  })
+
+  chrome.action.setTitle(
+    { tabId, title: `${EXTENSION_TITLE} — off on this site` },
+    () => {
+      void chrome.runtime.lastError
+    },
+  )
+}
+
 /** What a tab shows before the extension has heard anything about it. */
 export const applyToolbarDefault = (speed: number): void => {
   chrome.action.setBadgeText({ text: formatToolbarSpeed(speed) }, () => {

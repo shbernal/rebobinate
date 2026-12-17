@@ -46,7 +46,7 @@ const seedSettings = (patch: Partial<Settings> = {}) => {
 const seedDomains = (
   entries: Record<
     string,
-    { speed?: number; updatedAt: number; never?: boolean }
+    { speed?: number; updatedAt: number; never?: boolean; off?: boolean }
   >,
 ) => {
   getChromeMock().storage.local.seed({
@@ -165,7 +165,9 @@ describe('background speed relay', () => {
     send({ type: 'rebobinate:intent', action: 'increase', currentSpeed: 1 })
     const response = send({ type: 'rebobinate:query' }, SUBFRAME)
 
-    expect(response).toHaveBeenCalledWith({ speed: 1.05, hasVideo: false })
+    expect(response).toHaveBeenCalledWith(
+      expect.objectContaining({ speed: 1.05, hasVideo: false }),
+    )
   })
 
   it('starts over when the top frame navigates', async () => {
@@ -174,7 +176,9 @@ describe('background speed relay', () => {
     send({ type: 'rebobinate:intent', action: 'increase', currentSpeed: 1 })
     const response = send({ type: 'rebobinate:query' }, TAB)
 
-    expect(response).toHaveBeenCalledWith({ speed: 1, hasVideo: false })
+    expect(response).toHaveBeenCalledWith(
+      expect.objectContaining({ speed: 1, hasVideo: false }),
+    )
   })
 
   it('answers the popup for the active tab', async () => {
@@ -235,7 +239,9 @@ describe('background speed relay', () => {
 
     const response = send({ type: 'rebobinate:query' }, SUBFRAME)
 
-    expect(response).toHaveBeenCalledWith({ speed: 1, hasVideo: false })
+    expect(response).toHaveBeenCalledWith(
+      expect.objectContaining({ speed: 1, hasVideo: false }),
+    )
   })
 })
 
@@ -287,7 +293,9 @@ describe('tab media tracking', () => {
     send({ type: 'rebobinate:media', hasVideo: true }, TAB)
     const response = send({ type: 'rebobinate:query' }, SUBFRAME)
 
-    expect(response).toHaveBeenCalledWith({ speed: 1, hasVideo: true })
+    expect(response).toHaveBeenCalledWith(
+      expect.objectContaining({ speed: 1, hasVideo: true }),
+    )
   })
 
   it('starts the frame bookkeeping over when the top frame navigates', async () => {
@@ -297,7 +305,9 @@ describe('tab media tracking', () => {
     send({ type: 'rebobinate:query' }, TAB)
     const response = send({ type: 'rebobinate:query' }, SUBFRAME)
 
-    expect(response).toHaveBeenCalledWith({ speed: 1, hasVideo: false })
+    expect(response).toHaveBeenCalledWith(
+      expect.objectContaining({ speed: 1, hasVideo: false }),
+    )
   })
 
   it('asks frames to report again after that reset', async () => {
@@ -755,10 +765,148 @@ describe('a site switched out of the memory', () => {
   })
 })
 
+describe('a site the extension is switched off on', () => {
+  const OFF = { 'youtube.com': { updatedAt: 1, never: true, off: true } }
+
+  beforeEach(() => {
+    vi.useFakeTimers()
+    seedSettings({ step: 0.5, defaultSpeed: 1.25 })
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('tells a frame on it that it is off, at normal speed', async () => {
+    seedDomains(OFF)
+    const { send } = await loadBackground()
+
+    const response = send({ type: 'rebobinate:query' }, onSite())
+
+    expect(response).toHaveBeenCalledWith(
+      expect.objectContaining({
+        speed: 1,
+        domain: 'youtube.com',
+        siteOff: true,
+      }),
+    )
+  })
+
+  // Not a memory: turning memory off must not turn the extension back on.
+  it('stays off with per-site memory off', async () => {
+    seedSettings({ rememberPerDomain: false })
+    seedDomains(OFF)
+    const { send } = await loadBackground()
+
+    const response = send({ type: 'rebobinate:query' }, onSite())
+
+    expect(response).toHaveBeenCalledWith(
+      expect.objectContaining({ siteOff: true }),
+    )
+  })
+
+  it('refuses intents, broadcasts nothing and writes nothing', async () => {
+    seedDomains(OFF)
+    const { send, broadcasts } = await loadBackground()
+
+    const response = send(
+      { type: 'rebobinate:intent', action: 'increase', currentSpeed: 1 },
+      onSite(),
+    )
+    vi.advanceTimersByTime(1000)
+
+    expect(response).toHaveBeenCalledWith({ speed: 1 })
+    expect(broadcasts()).not.toContainEqual(
+      expect.objectContaining({ type: 'rebobinate:state' }),
+    )
+    expect(storedDomains()['youtube.com'].off).toBe(true)
+  })
+
+  it('takes the number off the icon', async () => {
+    seedDomains(OFF)
+    const { send } = await loadBackground()
+
+    send({ type: 'rebobinate:query' }, onSite())
+
+    expect(getChromeMock().action.badgeText(7)).toBe('')
+    expect(getChromeMock().action.badgeTitle(7)).toBe(
+      'Rebobinate — off on this site',
+    )
+  })
+
+  it('keeps no watch time for it', async () => {
+    seedDomains(OFF)
+    const { send } = await loadBackground()
+
+    send(
+      {
+        type: 'rebobinate:watch-time',
+        samples: [{ day: '2026-01-05', bucket: '1', seconds: 30 }],
+      },
+      onSite(),
+    )
+    vi.advanceTimersByTime(1000)
+
+    expect(
+      (
+        getChromeMock().storage.local.snapshot()[STATS_STORAGE_KEY] as {
+          days: unknown
+        }
+      ).days,
+    ).toEqual({})
+  })
+
+  it('switches a site off and back on from the popup', async () => {
+    seedDomains({ 'youtube.com': { speed: 2, updatedAt: 1 } })
+    getChromeMock().tabs.seed([{ id: 7, url: WATCH_URL, active: true }])
+    const { send } = await loadBackground()
+
+    send({ type: 'rebobinate:query' }, onSite())
+    expect(getChromeMock().action.badgeText(7)).toBe('2')
+
+    send(
+      { type: 'rebobinate:set-domain-off', domain: 'youtube.com', off: true },
+      POPUP,
+    )
+
+    expect(storedDomains()['youtube.com']).toEqual({
+      speed: 1,
+      updatedAt: expect.any(Number),
+      never: true,
+      off: true,
+    })
+    expect(getChromeMock().action.badgeText(7)).toBe('')
+
+    send(
+      { type: 'rebobinate:set-domain-off', domain: 'youtube.com', off: false },
+      POPUP,
+    )
+
+    expect(storedDomains()['youtube.com']).toBeUndefined()
+    expect(getChromeMock().action.badgeText(7)).toBe('1')
+  })
+
+  it('lifts the switch when a speed is picked for the site', async () => {
+    seedDomains(OFF)
+    const { send } = await loadBackground()
+
+    send(
+      { type: 'rebobinate:set-domain-speed', domain: 'youtube.com', speed: 2 },
+      POPUP,
+    )
+
+    expect(storedDomains()['youtube.com']).toEqual(
+      expect.objectContaining({ speed: 2, off: false }),
+    )
+  })
+})
+
 describe('restoring a site list from a backup', () => {
   const RESTORED = {
     schemaVersion: DOMAINS_SCHEMA_VERSION,
-    entries: { 'vimeo.com': { speed: 2, updatedAt: 9, never: false } },
+    entries: {
+      'vimeo.com': { speed: 2, updatedAt: 9, never: false, off: false },
+    },
   }
 
   beforeEach(() => {
@@ -827,7 +975,7 @@ describe('restoring a site list from a backup', () => {
     )
 
     expect(storedDomains()).toEqual({
-      'a.test': { speed: 16, updatedAt: 2, never: false },
+      'a.test': { speed: 16, updatedAt: 2, never: false, off: false },
     })
   })
 })

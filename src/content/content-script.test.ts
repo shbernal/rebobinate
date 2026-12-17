@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { getChromeMock } from '@/test/chrome'
+import { DOMAINS_SCHEMA_VERSION, DOMAINS_STORAGE_KEY } from '@/shared/domains'
 import { SETTINGS_STORAGE_KEY } from '@/shared/settings'
 
 // The real badge, with its `flash` recorded: what the script asks the badge to
@@ -205,6 +206,69 @@ describe('content script', () => {
     fromWorker({ type: 'rebobinate:state', speed: 1.5 })
 
     expect(flashes).toHaveBeenLastCalledWith(1.5, expect.anything(), false)
+  })
+
+  describe('on a site the extension is switched off on', () => {
+    const OFF_STORE = {
+      schemaVersion: DOMAINS_SCHEMA_VERSION,
+      entries: {
+        'youtube.com': { speed: 1, updatedAt: 1, never: true, off: true },
+      },
+    }
+
+    const answerSite = (siteOff: boolean, speed = 1) => {
+      vi.mocked(chrome.runtime.sendMessage).mockImplementation(((
+        message: { type: string },
+        callback?: (response?: unknown) => void,
+      ) => {
+        callback?.(
+          message.type === 'rebobinate:query'
+            ? { speed, domain: 'youtube.com', siteOff }
+            : undefined,
+        )
+      }) as typeof chrome.runtime.sendMessage)
+    }
+
+    it('leaves the keys to the page', async () => {
+      answerSite(true)
+      await loadContentScript()
+
+      expect(press('0', 'Digit0').defaultPrevented).toBe(false)
+    })
+
+    it('leaves the rate to the page', async () => {
+      answerSite(true)
+      await loadContentScript()
+      const video = document.querySelector('video') as HTMLVideoElement
+
+      video.playbackRate = 1.75
+      video.dispatchEvent(new Event('ratechange'))
+
+      expect(video.playbackRate).toBe(1.75)
+    })
+
+    it('lets go when the site is switched off while it plays', async () => {
+      answerSite(false, 2)
+      await loadContentScript()
+      const video = document.querySelector('video') as HTMLVideoElement
+      expect(video.playbackRate).toBe(2)
+
+      getChromeMock().storage.local.set({ [DOMAINS_STORAGE_KEY]: OFF_STORE })
+
+      expect(video.playbackRate).toBe(1)
+      expect(press('0', 'Digit0').defaultPrevented).toBe(false)
+    })
+
+    it('takes the keys back when the site is switched on again', async () => {
+      answerSite(true)
+      await loadContentScript()
+
+      getChromeMock().storage.local.set({
+        [DOMAINS_STORAGE_KEY]: { ...OFF_STORE, entries: {} },
+      })
+
+      expect(press('0', 'Digit0').defaultPrevented).toBe(true)
+    })
   })
 
   describe('once the extension context is invalidated', () => {

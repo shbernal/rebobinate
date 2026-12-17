@@ -17,12 +17,15 @@ import { clampSpeed } from './speed'
 export const DOMAINS_STORAGE_KEY = 'rebobinate:domains'
 
 /**
- * `2` added the `never` marker. Like the settings `1` → `2` step it needs no
- * migration code: an entry written by version `1` carries no `never` field, so
- * it normalizes to `false` like any other missing key and keeps the speed it
- * already held.
+ * `2` added the `never` marker and `3` the `off` one. Neither needs migration
+ * code: an entry written before either carries no such field, so it normalizes
+ * to `false` like any other missing key and keeps the speed it already held.
+ *
+ * An `off` entry is written with `never: true` as well, so a version that
+ * predates `off` — a downgrade, or a backup restored into an older install —
+ * still reads it as a site left out of the memory rather than as a speed.
  */
-export const DOMAINS_SCHEMA_VERSION = 2
+export const DOMAINS_SCHEMA_VERSION = 3
 
 /**
  * `storage.local` is generous but not unbounded, and a map that only ever grows
@@ -53,6 +56,13 @@ export type DomainMemory = {
    * because it is keyed by domain like everything else here.
    */
   never: boolean
+  /**
+   * The extension leaves the site alone altogether: no speed is applied or
+   * enforced, the shortcuts go to the page, no badge is drawn and no watch
+   * time is recorded. Always set together with `never`, so every reader that
+   * only knows about memory already treats it as a marker.
+   */
+  off: boolean
 }
 
 /** What a marker's unused `speed` holds. */
@@ -88,7 +98,8 @@ const normalizeEntry = (value: unknown): DomainMemory | null => {
     return null
   }
 
-  const never = value.never === true
+  const off = value.off === true
+  const never = off || value.never === true
   const hasSpeed =
     typeof value.speed === 'number' && Number.isFinite(value.speed)
 
@@ -109,6 +120,7 @@ const normalizeEntry = (value: unknown): DomainMemory | null => {
       : PLACEHOLDER_SPEED,
     updatedAt,
     never,
+    off,
   }
 }
 
@@ -179,7 +191,7 @@ export const rememberDomain = (
     ...store,
     entries: {
       ...store.entries,
-      [domain]: { speed, updatedAt: now, never: false },
+      [domain]: { speed, updatedAt: now, never: false, off: false },
     },
   })
 }
@@ -201,12 +213,29 @@ export const forgetDomain = (
   return withoutDomain(store, domain)
 }
 
+const withMarker = (
+  store: DomainStore,
+  domain: string,
+  off: boolean,
+  now: number,
+): DomainStore => {
+  return normalizeDomains({
+    ...store,
+    entries: {
+      ...store.entries,
+      [domain]: { speed: PLACEHOLDER_SPEED, updatedAt: now, never: true, off },
+    },
+  })
+}
+
 /**
  * Switches a site out of the memory, or back into it.
  *
  * Switching it off drops whatever speed was remembered — the point of the
  * marker is that nothing about the site is kept — and switching it back on
  * removes the entry entirely, since a marker holds no speed to fall back to.
+ * Either way a site that was switched off altogether becomes a plain marker or
+ * nothing: the two are one decision about one site.
  */
 export const setDomainNever = (
   store: DomainStore,
@@ -214,17 +243,33 @@ export const setDomainNever = (
   never: boolean,
   now: number,
 ): DomainStore => {
-  if (!never) {
-    return withoutDomain(store, domain)
-  }
+  return never
+    ? withMarker(store, domain, false, now)
+    : withoutDomain(store, domain)
+}
 
-  return normalizeDomains({
-    ...store,
-    entries: {
-      ...store.entries,
-      [domain]: { speed: PLACEHOLDER_SPEED, updatedAt: now, never: true },
-    },
-  })
+/**
+ * Switches the extension off on a site, or back on. Off implies never — a site
+ * the extension ignores has no speed worth keeping — and back on removes the
+ * entry, landing the site where any unseen one starts.
+ */
+export const setDomainOff = (
+  store: DomainStore,
+  domain: string,
+  off: boolean,
+  now: number,
+): DomainStore => {
+  return off
+    ? withMarker(store, domain, true, now)
+    : withoutDomain(store, domain)
+}
+
+/** Whether the extension is switched off on `domain`. */
+export const isDomainOff = (
+  store: DomainStore,
+  domain: string | null | undefined,
+): boolean => {
+  return typeof domain === 'string' && store.entries[domain]?.off === true
 }
 
 export const readDomains = (callback: (store: DomainStore) => void): void => {

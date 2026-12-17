@@ -5,6 +5,7 @@ import type { SpeedAction } from '@/shared/keys'
 import type { DomainStore } from '@/shared/domains'
 import {
   EMPTY_DOMAIN_STORE,
+  isDomainOff,
   onDomainsChange,
   readDomains,
 } from '@/shared/domains'
@@ -323,6 +324,29 @@ const App = () => {
     sendMessage({ type: 'rebobinate:set-domain-never', domain: target, never })
   }, [])
 
+  const setSiteOff = useCallback((target: string, off: boolean) => {
+    sendMessage({ type: 'rebobinate:set-domain-off', domain: target, off })
+  }, [])
+
+  const siteOff = isDomainOff(domains, domain)
+
+  /**
+   * The service worker forgets the tab's speed when its site is switched back
+   * on, as it does for the master switch, so the readout asks again rather
+   * than naming a speed nothing is at.
+   */
+  const wasSiteOff = useRef(siteOff)
+
+  useEffect(() => {
+    const before = wasSiteOff.current
+
+    wasSiteOff.current = siteOff
+
+    if (before && !siteOff) {
+      readPopupState()
+    }
+  }, [siteOff, readPopupState])
+
   /**
    * A restore writes the two stores the way each is written anywhere else: the
    * popup owns the settings object, and the service worker owns the domain map.
@@ -416,7 +440,13 @@ const App = () => {
       >
         {tab === 'speed' ? (
           <SpeedPane
-            enabled={settings.enabled}
+            enabled={settings.enabled && !siteOff}
+            siteOff={siteOff}
+            onSetSiteOff={off => {
+              if (typeof domain === 'string') {
+                setSiteOff(domain, off)
+              }
+            }}
             speed={speed}
             defaultSpeed={settings.defaultSpeed}
             keys={settings.keys}
@@ -467,6 +497,7 @@ const App = () => {
             domains={domains}
             onSetSpeed={setSiteSpeed}
             onSetNever={setSiteNever}
+            onSetOff={setSiteOff}
             onForget={forgetSite}
             onHoldHeight={holdPaneHeight}
           />

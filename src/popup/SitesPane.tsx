@@ -19,6 +19,7 @@ const FILTER_FROM = 8
  * and sets in one place; the string values cannot collide with a speed's.
  */
 const NEVER = 'never'
+const OFF = 'off'
 const DEFAULT = 'default'
 
 type RowProps = {
@@ -28,6 +29,7 @@ type RowProps = {
   defaultSpeed: number
   onSetSpeed: (domain: string, speed: number) => void
   onSetNever: (domain: string, never: boolean) => void
+  onSetOff: (domain: string, off: boolean) => void
   onForget: (domain: string) => void
   /**
    * Told what was cleared, and what it held. Only the rows in the list below
@@ -43,10 +45,12 @@ const SiteRow = ({
   defaultSpeed,
   onSetSpeed,
   onSetNever,
+  onSetOff,
   onForget,
   onDropped,
 }: RowProps) => {
   const never = entry?.never === true
+  const off = entry?.off === true
 
   /**
    * Leaving the row with no entry at all, which takes two different messages.
@@ -79,6 +83,11 @@ const SiteRow = ({
       return
     }
 
+    if (value === OFF) {
+      onSetOff(domain, true)
+      return
+    }
+
     if (value === DEFAULT) {
       clear()
       return
@@ -87,11 +96,19 @@ const SiteRow = ({
     onSetSpeed(domain, Number(value))
   }
 
-  const current = never ? NEVER : entry ? String(entry.speed) : DEFAULT
+  const current = off
+    ? OFF
+    : never
+      ? NEVER
+      : entry
+        ? String(entry.speed)
+        : DEFAULT
   const listed = entry && !never ? entry.speed : defaultSpeed
-  const dropLabel = never
-    ? `Start remembering ${domain} again`
-    : `Stop remembering ${domain}`
+  const dropLabel = off
+    ? `Switch Rebobinate back on for ${domain}`
+    : never
+      ? `Start remembering ${domain} again`
+      : `Stop remembering ${domain}`
 
   return (
     <li className="site">
@@ -108,6 +125,7 @@ const SiteRow = ({
         value={current}
         onChange={event => chooseState(event.target.value)}
       >
+        <option value={OFF}>Off on this site</option>
         <option value={NEVER}>Never remember</option>
         <option value={DEFAULT}>
           Use default ({formatSpeedLabel(defaultSpeed)})
@@ -186,6 +204,7 @@ type SitesPaneProps = {
   domains: DomainStore
   onSetSpeed: (domain: string, speed: number) => void
   onSetNever: (domain: string, never: boolean) => void
+  onSetOff: (domain: string, off: boolean) => void
   onForget: (domain: string) => void
   /**
    * Asks the shell to hold the scrolling pane at the height it has now, or to
@@ -206,6 +225,7 @@ const SitesPane = ({
   domains,
   onSetSpeed,
   onSetNever,
+  onSetOff,
   onForget,
   onHoldHeight,
 }: SitesPaneProps) => {
@@ -290,7 +310,9 @@ const SitesPane = ({
 
     // The write that recreates what was there, not a special restore path: a
     // marker and a speed are made the same way here as anywhere else.
-    if (dropped.entry.never) {
+    if (dropped.entry.off) {
+      onSetOff(dropped.domain, true)
+    } else if (dropped.entry.never) {
       onSetNever(dropped.domain, true)
     } else {
       onSetSpeed(dropped.domain, dropped.entry.speed)
@@ -322,6 +344,7 @@ const SitesPane = ({
     defaultSpeed: settings.defaultSpeed,
     onSetSpeed,
     onSetNever,
+    onSetOff,
     onForget,
   }
 
