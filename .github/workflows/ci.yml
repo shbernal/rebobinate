@@ -122,7 +122,7 @@ jobs:
           fetch-depth: 0
 
       - name: Check commit messages
-        uses: commit-check/commit-check-action@3d46238970102271c989e85c58f22748a923384c # v2.24.1
+        uses: commit-check/commit-check-action@e2c84788bce53cc2a2cc758ef23f023c8b4a3ba4 # v2.27.0
         with:
           message: true
           branch: false
