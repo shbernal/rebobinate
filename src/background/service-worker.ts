@@ -1,12 +1,14 @@
-import type { RuntimeMessage } from '@/shared/messages'
+import type { RuntimeMessage, SpeedResponse } from '@/shared/messages'
 import { isRuntimeMessage } from '@/shared/messages'
 import { domainKeyFromUrl } from '@/shared/domain'
 import type { DomainStore } from '@/shared/domains'
 import {
   forgetDomain,
+  isDomainOff,
   readDomains,
   rememberDomain,
   setDomainNever,
+  setDomainOff,
   writeDomains,
 } from '@/shared/domains'
 import type { Settings } from '@/shared/settings'
@@ -26,6 +28,7 @@ import {
 import { stepSpeed } from '@/shared/speed'
 import {
   applyToolbarDefault,
+  applyToolbarOff,
   applyToolbarSpeed,
   clearToolbarBadge,
   initToolbarBadge,
@@ -56,6 +59,13 @@ const tabSpeeds = new Map<number, number>()
  * otherwise the controls would be dead on every page whose player is embedded.
  */
 const tabFramesWithVideo = new Map<number, Set<number>>()
+
+/**
+ * Tabs whose top frame is on a site the extension is switched off on. They
+ * hold no speed, so `tabSpeeds` cannot say so, and the icon needs to know
+ * when it is redrawn for every tab at once.
+ */
+const tabsOff = new Set<number>()
 
 /**
  * Writing on every keystroke would put twenty entries through storage for one
@@ -127,45 +137,93 @@ const resolveSpeed = (
 }
 
 /**
- * The speed a freshly loaded tab starts at: what this domain is remembered at,
- * or the user's default. Two storage reads, so it answers on a callback.
+ * How a freshly loaded tab starts: the speed this domain is remembered at, or
+ * the user's default, and whether the extension is switched off on the site.
+ * Two storage reads, so it answers on a callback.
  *
  * The settings come back with the speed because every caller needs them too —
  * to decide whether the toolbar icon should carry the number — and reading them
  * a second time on the way out would be a read for an answer already in hand.
  */
+type StartState = {
+  speed: number
+  settings: Settings
+  domain: string | null
+  siteOff: boolean
+}
+
 const resolveStartSpeed = (
   tab: TabContext,
-  callback: (speed: number, settings: Settings) => void,
+  callback: (state: StartState) => void,
 ) => {
+  const domain = domainKeyFromUrl(tab.url)
+
   readSettings(settings => {
     // Switched off, so there is no speed to start at. Per-site memory is not
     // consulted rather than not stored: the entry stays, the Sites tab keeps
     // listing it, and it answers again at the first load after the switch does.
     if (!settings.enabled) {
-      callback(1, settings)
+      callback({ speed: 1, settings, domain, siteOff: false })
       return
     }
 
-    const domain = settings.rememberPerDomain ? domainKeyFromUrl(tab.url) : null
+    const fallback = clampToSettings(settings.defaultSpeed, settings)
 
     if (!domain) {
-      callback(clampToSettings(settings.defaultSpeed, settings), settings)
+      callback({ speed: fallback, settings, domain, siteOff: false })
       return
     }
 
+    // Read whether or not per-site memory is on: switching the extension off
+    // on a site is not a memory, and turning memory off does not undo it.
     readDomains(store => {
-      const entry = store.entries[domain]
+      if (isDomainOff(store, domain)) {
+        callback({ speed: 1, settings, domain, siteOff: true })
+        return
+      }
+
+      const entry = settings.rememberPerDomain
+        ? store.entries[domain]
+        : undefined
       // A site switched off by hand starts at the default like any site the
       // extension has never seen.
       const remembered = entry?.never ? undefined : entry?.speed
 
-      callback(
-        clampToSettings(remembered ?? settings.defaultSpeed, settings),
+      callback({
+        speed: clampToSettings(remembered ?? fallback, settings),
         settings,
-      )
+        domain,
+        siteOff: false,
+      })
     })
   })
+}
+
+/** Whether the extension is switched off on the site a tab is showing. */
+const readSiteOff = (tab: TabContext, callback: (off: boolean) => void) => {
+  const domain = domainKeyFromUrl(tab.url)
+
+  if (!domain) {
+    callback(false)
+    return
+  }
+
+  readDomains(store => callback(isDomainOff(store, domain)))
+}
+
+/** The icon for a tab once its start state is known. */
+const showToolbarStart = (tabId: number, state: StartState) => {
+  if (state.siteOff) {
+    tabsOff.add(tabId)
+
+    if (state.settings.enabled && state.settings.toolbarBadge) {
+      applyToolbarOff(tabId)
+    }
+
+    return
+  }
+
+  showToolbarSpeed(state.settings, tabId, state.speed)
 }
 
 /**
@@ -197,6 +255,9 @@ const refreshToolbarBadge = (settings: Settings) => {
   applyToolbarDefault(settings.defaultSpeed)
   tabSpeeds.forEach((speed, tabId) => {
     applyToolbarSpeed(tabId, speed)
+  })
+  tabsOff.forEach(tabId => {
+    applyToolbarOff(tabId)
   })
 }
 
@@ -292,16 +353,22 @@ const writePendingStats = () => {
         return
       }
 
-      readStats(store => {
-        const merged = batch.reduce(
-          (next, [domain, samples]) => mergeStats(next, domain, samples),
-          store,
-        )
+      // A frame reports before it has heard that its site is switched off,
+      // so the last word on whether a batch is kept is here.
+      readDomains(domains => {
+        readStats(store => {
+          const merged = batch
+            .filter(([domain]) => !isDomainOff(domains, domain))
+            .reduce(
+              (next, [domain, samples]) => mergeStats(next, domain, samples),
+              store,
+            )
 
-        writeStats(
-          pruneStats(merged, settings.statsRetentionDays, Date.now()),
-          done,
-        )
+          writeStats(
+            pruneStats(merged, settings.statsRetentionDays, Date.now()),
+            done,
+          )
+        })
       })
     })
   })
@@ -486,6 +553,66 @@ const applyToTabOnDomain = (
   })
 }
 
+/** The speed funnel's work once both switches have been read. */
+const applyIntent = (
+  tab: TabContext,
+  message: RuntimeMessage,
+  settings: Settings,
+  current: number,
+  sendResponse: (response: SpeedResponse) => void,
+) => {
+  const isReset =
+    message.type === 'rebobinate:intent' && message.action === 'reset'
+  const speed = resolveSpeed(current, message, settings)
+
+  tabSpeeds.set(tab.id, speed)
+  broadcastSpeed(tab.id, speed)
+  showToolbarSpeed(settings, tab.id, speed)
+  remember(tab, settings, speed, isReset)
+  sendResponse({ speed })
+}
+
+/**
+ * Brings the open tabs on a site in line with it being switched off or back
+ * on. The frames put their own videos back and let go of the keyboard, since
+ * they follow the stored map; what is left is the service worker's own state.
+ * The tab's speed is forgotten either way — the next intent resumes from what
+ * the frame reports, as after the master switch — and the icon says which of
+ * the two the site now is.
+ */
+const settleTabsOnDomain = (domain: string, off: boolean) => {
+  chrome.tabs.query({}, tabs => {
+    readSettings(settings => {
+      for (const tab of tabs) {
+        if (
+          typeof tab.id !== 'number' ||
+          domainKeyFromUrl(tab.url) !== domain
+        ) {
+          continue
+        }
+
+        tabSpeeds.delete(tab.id)
+
+        if (off) {
+          tabsOff.add(tab.id)
+        } else {
+          tabsOff.delete(tab.id)
+        }
+
+        if (!settings.enabled || !settings.toolbarBadge) {
+          continue
+        }
+
+        if (off) {
+          applyToolbarOff(tab.id)
+        } else {
+          applyToolbarSpeed(tab.id, 1)
+        }
+      }
+    })
+  })
+}
+
 chrome.runtime.onMessage.addListener(
   (message: unknown, sender, sendResponse) => {
     if (!isRuntimeMessage(message)) {
@@ -592,6 +719,22 @@ chrome.runtime.onMessage.addListener(
       return false
     }
 
+    if (message.type === 'rebobinate:set-domain-off') {
+      cancelPendingWrite(message.domain)
+      updateDomains(
+        store => setDomainOff(store, message.domain, message.off, Date.now()),
+        error => {
+          if (!error) {
+            settleTabsOnDomain(message.domain, message.off)
+          }
+        },
+      )
+
+      // The frames on the site follow the stored map themselves, so the write
+      // is what reaches them.
+      return false
+    }
+
     if (message.type === 'rebobinate:import-domains') {
       // Every pending write, not just this domain's: a restore replaces the
       // whole map, so any debounced entry would otherwise re-appear in it a
@@ -619,6 +762,7 @@ chrome.runtime.onMessage.addListener(
         // remembered at.
         if (sender.frameId === 0) {
           tabSpeeds.delete(tab.id)
+          tabsOff.delete(tab.id)
           tabFramesWithVideo.delete(tab.id)
 
           // A sub-frame may have loaded and reported before the top frame did,
@@ -626,28 +770,41 @@ chrome.runtime.onMessage.addListener(
           // the tab has no video makes the ones that do say so again.
           broadcast(tab.id, { type: 'rebobinate:tab-media', hasVideo: false })
 
-          resolveStartSpeed(tab, (speed, settings) => {
-            tabSpeeds.set(tab.id, speed)
-            showToolbarSpeed(settings, tab.id, speed)
-            sendResponse({ speed, hasVideo: tabHasVideo(tab.id) })
+          resolveStartSpeed(tab, state => {
+            if (!state.siteOff) {
+              tabSpeeds.set(tab.id, state.speed)
+            }
+
+            showToolbarStart(tab.id, state)
+            sendResponse({
+              speed: state.speed,
+              hasVideo: tabHasVideo(tab.id),
+              domain: state.domain,
+              siteOff: state.siteOff,
+            })
           })
 
           return
         }
 
-        const known = tabSpeeds.get(tab.id)
+        // A sub-frame resolves from the tab's own domain whatever is known
+        // about the tab: that is what tells it whether the site is switched
+        // off. One that loaded before the top frame asked also gets the speed
+        // the top frame is about to, instead of a second of 1.0 before the
+        // broadcast corrects it.
+        resolveStartSpeed(tab, state => {
+          const known = tabSpeeds.get(tab.id)
 
-        if (known !== undefined) {
-          sendResponse({ speed: known, hasVideo: tabHasVideo(tab.id) })
-          return
-        }
+          if (known === undefined) {
+            showToolbarStart(tab.id, state)
+          }
 
-        // A sub-frame that loaded before the top frame asked. Resolving from
-        // the tab's own domain gives it the answer the top frame is about to
-        // get, instead of a second of 1.0 before the broadcast corrects it.
-        resolveStartSpeed(tab, (speed, settings) => {
-          showToolbarSpeed(settings, tab.id, speed)
-          sendResponse({ speed, hasVideo: tabHasVideo(tab.id) })
+          sendResponse({
+            speed: state.siteOff ? state.speed : (known ?? state.speed),
+            hasVideo: tabHasVideo(tab.id),
+            domain: state.domain,
+            siteOff: state.siteOff,
+          })
         })
       })
 
@@ -683,15 +840,15 @@ chrome.runtime.onMessage.addListener(
           return
         }
 
-        const isReset =
-          message.type === 'rebobinate:intent' && message.action === 'reset'
-        const speed = resolveSpeed(current, message, settings)
+        readSiteOff(tab, siteOff => {
+          // The same refusal for a site the extension is switched off on.
+          if (siteOff) {
+            sendResponse({ speed: 1 })
+            return
+          }
 
-        tabSpeeds.set(tab.id, speed)
-        broadcastSpeed(tab.id, speed)
-        showToolbarSpeed(settings, tab.id, speed)
-        remember(tab, settings, speed, isReset)
-        sendResponse({ speed })
+          applyIntent(tab, message, settings, current, sendResponse)
+        })
       })
     })
 
@@ -701,6 +858,7 @@ chrome.runtime.onMessage.addListener(
 
 chrome.tabs.onRemoved.addListener(tabId => {
   tabSpeeds.delete(tabId)
+  tabsOff.delete(tabId)
   tabFramesWithVideo.delete(tabId)
 
   // Nothing to undo on the icon: the browser drops a tab's action state with

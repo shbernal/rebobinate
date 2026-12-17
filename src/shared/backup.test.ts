@@ -12,8 +12,8 @@ import { DEFAULT_SETTINGS } from './settings'
 const DOMAINS: DomainStore = {
   schemaVersion: DOMAINS_SCHEMA_VERSION,
   entries: {
-    'youtube.com': { speed: 2, updatedAt: 1000, never: false },
-    'netflix.com': { speed: 1, updatedAt: 2000, never: true },
+    'youtube.com': { speed: 2, updatedAt: 1000, never: false, off: false },
+    'netflix.com': { speed: 1, updatedAt: 2000, never: true, off: false },
   },
 }
 
@@ -138,7 +138,9 @@ describe('parseBackup', () => {
       },
       domains: {
         schemaVersion: DOMAINS_SCHEMA_VERSION,
-        entries: { 'a.test': { speed: 16, updatedAt: 5, never: false } },
+        entries: {
+          'a.test': { speed: 16, updatedAt: 5, never: false, off: false },
+        },
       },
       hasSettings: true,
       siteCount: 1,

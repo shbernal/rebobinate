@@ -103,6 +103,39 @@ often the step before changing the setting that made you pause it, and dimming
 is the grammar of unpressable. The header line is what tells those tabs they are
 dormant.
 
+## Switched off on one site
+
+The master switch has a per-site counterpart: an `off` entry in the domain map,
+set from the **On _site_** switch on the Speed tab or the `Off on this site`
+option of a Sites row. On such a site the content script behaves as if the
+master switch were off — no rate is enforced, the shortcuts reach the page, no
+badge, no watch time — and the service worker refuses intents for the tab,
+drops watch time filed under the domain, and leaves the toolbar icon blank with
+an _"off on this site"_ tooltip. The two switches meet in `active()` in the
+content script, the one predicate every gate reads.
+
+Off means the page's own rate, not 1.0. With either switch off the content
+script stops answering media events at all, so a site's own speed menu works;
+the transition from on to off puts the videos back to 1.0 once, and from then
+on the rate is the page's.
+
+**Only the service worker knows the site.** A frame inside an embed cannot read
+its top frame's address, so the start-up `rebobinate:query` answer carries the
+tab's `domain` and `siteOff`, and from then on each frame follows that domain's
+entry through `onDomainsChange` — switching a site off reaches every open frame
+on it through storage, with no broadcast. Until the answer arrives a frame
+counts as on; the service worker's own refusal covers that window.
+
+**It is not a memory.** The entry lives in the domain map because it is keyed
+by domain, but it is read whether or not `rememberPerDomain` is on, and turning
+memory off does not undo it. An `off` entry is always written with
+`never: true` too, so every guard that keeps a marker from being re-remembered
+or forgotten by browsing covers it, the LRU cap counts it with the markers, and
+a version that predates the field reads it as a plain marker. Switching back on
+removes the entry; picking a speed for the site lifts it the way it lifts a
+marker. The Sites list is hidden while per-site memory is off, which is why the
+switch also sits on the Speed tab.
+
 ## Per-site speed memory
 
 The speed chosen on a site is written down and applied on the next visit. The
@@ -199,7 +232,7 @@ rows beneath it.
 The marker only ever appears from the Sites tab, which is also where a
 remembered speed can be edited or dropped for any site rather than only the one
 in front of the user. **A row is one control.** The select carries every state
-the row can be in — `Never remember`, `Use default (N×)` with the user's own
+the row can be in — `Off on this site`, `Never remember`, `Use default (N×)` with the user's own
 default in it, or a speed — and the ✕ beside it is the one-click version of
 that select's `Use default`, because it calls the same `clear`. Picking a speed
 on a marker's row starts remembering the site at it: `rebobinate:set-domain-speed`
@@ -248,7 +281,7 @@ would be a no-op on a switched-off site; the popup sends
 entry outright. Both paths end with no entry, and both the ✕ and the
 `Use default` option go through the same `clear` in `SitesPane.tsx` so they
 cannot drift apart. Those edits go through the service worker
-(`rebobinate:set-domain-speed`, `rebobinate:set-domain-never`,
+(`rebobinate:set-domain-speed`, `rebobinate:set-domain-never`, `rebobinate:set-domain-off`,
 `rebobinate:forget-domain`) for the same reason: a speed change on that domain
 may still be sitting in the debounce, and only the worker can cancel it. A speed
 set for the domain the active tab is on is applied to that tab as well —
@@ -517,10 +550,11 @@ map to its 500-entry cap by dropping the least recently updated. A map that only
 ever grows is a slow leak on a profile that lives for years; a site whose speed
 mattered gets visited again and re-remembered on the next keypress.
 
-The domain map carries its own `schemaVersion`, now `2` for the `never` marker.
-Like the settings `1` → `2` step it needed no migration code: an entry written
-by version `1` has no `never` field, so it normalizes to `false` like any other
-missing key and keeps the speed it already held.
+The domain map carries its own `schemaVersion`, now `3`: `2` added the `never`
+marker and `3` the `off` one. Like the settings `1` → `2` step neither needed
+migration code: an entry written before a field existed has no such field, so
+it normalizes to `false` like any other missing key and keeps the speed it
+already held.
 
 Speed arithmetic lives in `src/shared/speed.ts`. Steps land on the multiple of
 the step size in the direction of travel, so a site that left the video at 1.07

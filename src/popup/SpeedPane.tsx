@@ -2,15 +2,21 @@ import type { KeyBindings, SpeedAction } from '@/shared/keys'
 import { formatBinding } from '@/shared/keys'
 import { formatSpeedLabel, speedsEqual } from '@/shared/speed'
 import { SPEED_PRESETS } from './speeds'
+import Toggle from './Toggle'
 
 type SpeedPaneProps = {
   /**
    * The master switch. With it off the service worker refuses every intent, so
    * the controls that send one are dead rather than quietly ignored, and the
    * readout has no speed to report: the tab's speed is forgotten when the
-   * switch is thrown and the video is back at normal.
+   * switch is thrown and the video is back at normal. False as well on a site
+   * the extension is switched off on, for the same reasons.
    */
   enabled: boolean
+  /** Whether the extension is switched off on `domain`. */
+  siteOff: boolean
+  /** Switches the extension off on `domain`, or back on. */
+  onSetSiteOff: (off: boolean) => void
   speed: number
   /** What reset goes back to, which is not always 1.0×. */
   defaultSpeed: number
@@ -52,6 +58,8 @@ const NO_SPEED = '—'
 
 const SpeedPane = ({
   enabled,
+  siteOff,
+  onSetSiteOff,
   speed,
   defaultSpeed,
   keys,
@@ -190,6 +198,27 @@ const SpeedPane = ({
           </button>
         </section>
       )
+    ) : null}
+
+    {/* The per-site switch lives with the speed rather than on the Sites tab
+        alone: the moment somebody wants it is on the site, with the popup
+        open over it, and the Sites list is hidden while per-site memory is
+        off — this switch is not a memory and works either way. */}
+    {domain !== null ? (
+      <section className="field">
+        <span>{`On ${domain}`}</span>
+        <Toggle
+          label={`On ${domain}`}
+          checked={!siteOff}
+          onChange={on => onSetSiteOff(!on)}
+        />
+      </section>
+    ) : null}
+
+    {siteOff && domain !== null ? (
+      <p className="rule">
+        {`Off on ${domain}. Its videos play at the site's own speed and the shortcuts go to the page.`}
+      </p>
     ) : null}
 
     <p className="hint">

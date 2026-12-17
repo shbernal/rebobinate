@@ -1,4 +1,5 @@
-import type { RuntimeMessage } from '@/shared/messages'
+import { isDomainOff, onDomainsChange } from '@/shared/domains'
+import type { RuntimeMessage, SpeedResponse } from '@/shared/messages'
 import { isRuntimeMessage } from '@/shared/messages'
 import type { Action } from '@/shared/keys'
 import { isSeekAction } from '@/shared/keys'
@@ -20,6 +21,21 @@ import { createWatchTimeRecorder } from './watch-time'
 if (isControllableDocument(document)) {
   let settings: Settings = DEFAULT_SETTINGS
 
+  /**
+   * Whether the extension is switched off on the site this tab is showing.
+   * Only the service worker can say which site that is — a frame inside an
+   * embed does not know its top frame's address — so this is `false` until
+   * the start-up query answers, and then follows the stored map.
+   */
+  let siteOff = false
+
+  /**
+   * Both switches: the master one, and the one for this site. With either off
+   * the frame leaves the page alone — no rate is enforced, the shortcuts go to
+   * the page, no badge, no watch time.
+   */
+  const active = () => settings.enabled && !siteOff
+
   const enforcer = createEnforcer({ videos: () => registry.videos() })
 
   const registry = createMediaRegistry({
@@ -27,12 +43,22 @@ if (isControllableDocument(document)) {
     onAdd: video => {
       // A newly discovered video starts at the frame's current speed, which is
       // what makes the setting survive a site swapping its player element.
-      enforcer.apply(video)
+      if (active()) {
+        enforcer.apply(video)
+      }
+
       reportMedia()
       announceSpeed()
     },
     onMediaEvent: (video, eventName) => {
       reportMedia()
+
+      // Switched off, the rate is the site's and the user's through the
+      // site's own controls; holding it at 1.0 would be a speed the extension
+      // is still imposing.
+      if (!active()) {
+        return
+      }
 
       if (eventName === 'ratechange') {
         enforcer.reconcile(video)
@@ -76,7 +102,7 @@ if (isControllableDocument(document)) {
    * with a disabled block: they take whatever is on screen down.
    */
   const badgeSettings = (): BadgeSettings =>
-    settings.enabled ? settings.badge : { ...settings.badge, enabled: false }
+    active() ? settings.badge : { ...settings.badge, enabled: false }
 
   /**
    * Whether the site is holding the video the badge sits on at a rate of its
@@ -128,9 +154,7 @@ if (isControllableDocument(document)) {
     // Checked before the handler takes the key from the page, so an orphaned
     // script hands it back rather than swallowing it.
     canHandle: () =>
-      alive() &&
-      settings.enabled &&
-      (registry.videos().length > 0 || tabHasVideo),
+      alive() && active() && (registry.videos().length > 0 || tabHasVideo),
     onAction: action => sendIntent(action),
   })
 
@@ -138,7 +162,7 @@ if (isControllableDocument(document)) {
     document,
     // The master switch stops the recording as well: an extension switched
     // off keeps no record of anything.
-    isRecording: () => alive() && settings.enabled && settings.rememberStats,
+    isRecording: () => alive() && active() && settings.rememberStats,
     onFlush: samples => {
       send({ type: 'rebobinate:watch-time', samples }, () => {
         void chrome.runtime.lastError
@@ -147,6 +171,7 @@ if (isControllableDocument(document)) {
   })
 
   let stopSettingsWatch = () => {}
+  let stopDomainsWatch = () => {}
   let tornDown = false
 
   /**
@@ -178,6 +203,7 @@ if (isControllableDocument(document)) {
 
     try {
       stopSettingsWatch()
+      stopDomainsWatch()
     } catch {
       // The storage API is as gone as the runtime; nothing left to detach.
     }
@@ -281,16 +307,38 @@ if (isControllableDocument(document)) {
     badge.render(enforcer.getSpeed(), badgeSettings(), overridden)
   })
 
-  stopSettingsWatch = onSettingsChange(next => {
-    const wasEnabled = settings.enabled
-    settings = next
+  /**
+   * Applies a change to either switch. Going off puts the videos back to
+   * normal speed once, then leaves them to the page.
+   */
+  function update(change: () => void) {
+    const wasActive = active()
 
-    if (wasEnabled && !next.enabled) {
+    change()
+
+    if (wasActive && !active()) {
       enforcer.setSpeed(1)
       syncOverridden()
     }
 
     badge.render(enforcer.getSpeed(), badgeSettings(), overridden)
+  }
+
+  /** Follows this site's entry in the map, once the site is known. */
+  function watchSite(domain: string) {
+    stopDomainsWatch = onDomainsChange(store => {
+      if (alive()) {
+        update(() => {
+          siteOff = isDomainOff(store, domain)
+        })
+      }
+    })
+  }
+
+  stopSettingsWatch = onSettingsChange(next => {
+    update(() => {
+      settings = next
+    })
   })
 
   registry.start()
@@ -302,11 +350,21 @@ if (isControllableDocument(document)) {
   // after the user already changed the speed, for instance.
   chrome.runtime.sendMessage(
     { type: 'rebobinate:query' } satisfies RuntimeMessage,
-    (response?: { speed?: number; hasVideo?: boolean }) => {
+    (response?: SpeedResponse) => {
       void chrome.runtime.lastError
 
       if (response?.hasVideo) {
         tabHasVideo = true
+      }
+
+      if (typeof response?.domain === 'string' && !tornDown) {
+        watchSite(response.domain)
+      }
+
+      if (response?.siteOff) {
+        siteOff = true
+        badge.render(enforcer.getSpeed(), badgeSettings(), overridden)
+        return
       }
 
       if (typeof response?.speed === 'number') {
