@@ -93,6 +93,9 @@ const ACCEPTED_SCOPES = {
   'japscan.*':
     'uBO quick-fix hides every div with an id that is not on their allowlist; ' +
     'a manga reader, so no video to control anyway',
+  'intercelestial.com,pahe.plus,srnky.com,clksz.com,aii.sh,lnbzi.com,tpi.li,oii.la':
+    'uBO quick-fix hides every child of <html> but head and body on these ' +
+    'link shorteners; interstitial pages, so no video to control anyway',
 }
 
 const cacheDir = path.resolve(process.cwd(), 'node_modules/.tmp/filter-lists')

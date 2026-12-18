@@ -157,8 +157,9 @@ failure prints its stack, since the job cannot be cleanly re-run.
 It also resolves and size-checks every entry in `amo/previews.json`, so a moved
 or oversized screenshot fails there rather than partway through a sync.
 
-Then bump `package.json`, commit, and publish the release with a matching `v*`
-tag.
+Then bump `package.json` in a pull request: a ruleset on `main` refuses direct
+pushes and requires the CI checks. Once it merges, tag the merge commit and
+publish the release with a matching `v*` tag.
 
 ## How the two stores got here
 

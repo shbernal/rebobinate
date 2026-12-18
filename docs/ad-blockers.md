@@ -55,9 +55,12 @@ it away on every site at once.
   arms race, and it is a good way to be targeted deliberately rather than by
   accident. When a filter is aimed at us, the answer is to ask for an exception.
 
-Two hits are accepted rather than fixed, and `scripts/check-filters.mjs` names
-them with the reason: `japscan.*` hides every `div[id]` it does not recognise,
-and `hotcleaner.com` hides every empty div. Neither has a shape we could take.
+Three hits are accepted rather than fixed, and `scripts/check-filters.mjs`
+names them with the reason: `japscan.*` hides every `div[id]` it does not
+recognise, `hotcleaner.com` hides every empty div, and a uBO quick-fix hides
+every child of `<html>` but `head` and `body` on eight link shorteners. None has
+a shape we could take: the last would mean giving up the `documentElement` host,
+which the badge needs at `document_start`, for pages that have no video.
 
 ## The Three Tiers
 
