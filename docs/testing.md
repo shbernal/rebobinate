@@ -45,9 +45,12 @@ pnpm e2e:headed      # the same, with a visible browser
 
 `tests/` holds what is not a unit test of `src/`.
 
-Two are convention guards. Both encode a Gecko rule that no Chromium test can
-catch, and both are explained in [Build Targets](./build-targets.md):
+Three files check the browser differences described in
+[Build Targets](./build-targets.md).
 
+- `manifest-targets.test.ts` loads `manifest.config.ts` with different values of
+  `EXT_TARGET`. Only `firefox` changes the manifest, and only the background
+  entry and Gecko settings may differ.
 - `browser-api-compat.test.ts` fails if any file in `src/` awaits a `chrome.*`
   call.
 - `popup-native-dialogs.test.ts` fails if an `<input>` that opens a native
@@ -55,7 +58,7 @@ catch, and both are explained in [Build Targets](./build-targets.md):
   comments before scanning, since the doc comments are where the rule is
   written down.
 
-The third covers the publishing side, in two files. `amo-previews.test.mjs`
+Two files cover publishing. `amo-previews.test.mjs`
 unit-tests `scripts/amo-previews.mjs` — the pure decision logic behind the AMO
 listing-asset sync, kept out of `publish-amo.mjs` so it can be exercised without
 an HTTP layer or a credential. Most of it is the reconcile: what a sync does
